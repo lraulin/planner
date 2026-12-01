@@ -65,6 +65,7 @@ import {
   listStatements,
   loadStatementsView,
 } from "@/lib/finances/queries";
+import { headlineBasisOf, type HeadlineBasis } from "@/lib/finances/headlineBasis";
 import type { FinanceAccountRow } from "@/lib/finances/types";
 import { accountBalanceView, type PendingRow } from "@/lib/finances/workingBalance";
 import { loadWorkingPendingSelection } from "@/lib/finances/workingPendingQuery";
@@ -174,12 +175,7 @@ function flattenFlowPoint(point: CashFlowPoint) {
 }
 
 /** Where an account's headline posted balance comes from (see `listAccounts`). */
-export type AgentBalanceSource = "live" | "statement" | "ledger";
-
-function balanceSourceOf(account: FinanceAccountRow): AgentBalanceSource {
-  if (account.syncedBalanceAsOf) return "live";
-  return account.statementPeriodEnd ? "statement" : "ledger";
-}
+export type AgentBalanceSource = HeadlineBasis["kind"];
 
 /**
  * One account as the agent sees it: the same working balance Dashboard and Budget show.
@@ -195,7 +191,7 @@ export function agentAccount(
   pending: readonly PendingRow[],
 ) {
   const view = accountBalanceView(account, pending);
-  const source = balanceSourceOf(account);
+  const source = headlineBasisOf(account).kind;
   return {
     id: account.id,
     name: account.name,

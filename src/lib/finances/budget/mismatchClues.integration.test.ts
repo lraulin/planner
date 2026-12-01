@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { expect, it } from "vitest";
 import { db } from "@/db";
 import { financeAccounts, financeTransactions } from "@/db/schema";
@@ -101,6 +102,27 @@ describeDb("loadMismatchClues", () => {
         reading: "dated-before-start",
       }),
     ]);
+  });
+
+  it("does not offer an old row for a gap in a live bank balance", async () => {
+    const userId = await makeUser();
+    const accountId = await addAccount(userId);
+    await db
+      .update(financeAccounts)
+      .set({ balanceCents: -5_000, balanceAsOf: new Date("2026-08-21T12:00:00Z") })
+      .where(eq(financeAccounts.id, accountId));
+    await addTx(userId, accountId, "2022-10-15", "-19.04");
+    await seedBudget(userId, { preset: "minimal", startMonth: MONTH, todayKey: TODAY });
+    // The bank's figure drops by $19.04 with nothing new in the register.
+    await db
+      .update(financeAccounts)
+      .set({ balanceCents: -5_000 - 1_904 })
+      .where(eq(financeAccounts.id, accountId));
+
+    const result = await clues(userId);
+    expect(result.mismatch.accounts[0]?.mismatchCents).toBe(-1_904);
+    // The 2022 row is the gap's size, but the bank's balance never contained it.
+    expect(result.clues?.candidatesByAccount[accountId]).toEqual([]);
   });
 
   it("reports the newest audited write that moved the mismatch total", async () => {
