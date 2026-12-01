@@ -76,7 +76,12 @@ export async function loadMismatchClues(
     candidatesByAccount[account.accountId] = rows
       .filter((row) => row.accountId === account.accountId)
       .flatMap((row): MismatchCandidate[] => {
-        const reading = candidateReading(account.mismatchCents, startMonth, row);
+        const reading = candidateReading(
+          account.mismatchCents,
+          startMonth,
+          account.basis,
+          row,
+        );
         return reading ? [{ ...row, reading }] : [];
       })
       .slice(0, CANDIDATES_PER_ACCOUNT);

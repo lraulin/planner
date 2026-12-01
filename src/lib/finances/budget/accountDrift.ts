@@ -4,6 +4,7 @@ import { financeAccounts, financeTransactions } from "@/db/schema";
 import type { FinanceExecutor } from "../dbExecutor";
 import { numericStringToCents } from "../money";
 import { moneyRows } from "../splitRows";
+import { headlineBasisOf, type HeadlineBasis } from "../headlineBasis";
 import type { FinanceAccountRow } from "../types";
 import { accountBalanceView } from "../workingBalance";
 import {
@@ -155,6 +156,8 @@ export type AccountMismatch = {
   workingCents: number;
   openingCents: number;
   sinceStartCents: number;
+  /** What `workingCents` is made of, so a clue can tell which rows could have moved it. */
+  basis: HeadlineBasis;
 };
 
 export type BudgetMismatch = {
@@ -287,6 +290,7 @@ export function budgetMismatchOf(
           workingCents: terms.workingCents,
           openingCents: opening.budgetOpeningCents,
           sinceStartCents: terms.sinceStartCents,
+          basis: headlineBasisOf(account),
         },
       ];
     }),

@@ -1,3 +1,4 @@
+import { inWorkingBalance, type HeadlineBasis } from "../headlineBasis";
 import type { MonthKey } from "./envelope";
 
 /** The pure half of `mismatchClues.ts`, apart so a unit test needs no database. */
@@ -12,10 +13,15 @@ export type CandidateReading =
 /**
  * Whether `row` alone would close a mismatch of `mismatchCents`, and how.
  *
- * - A row since the start month with amount `−mismatch`: the register counts it and the
- *   bank does not. Deleting it (a duplicate, a hold that dropped) closes the gap.
- * - A row before the start month with amount `+mismatch`: it is in the balance but not in
- *   "rows since start" — misdated, or imported after the opening was recorded.
+ * A mismatch is `working − opening − rows since start`, so a row matters only when it sits
+ * in exactly one of `working` and `rows since start` — in both, it cancels; in neither, it
+ * is not in the arithmetic at all. `basis` says whether it is in `working`
+ * (`inWorkingBalance`): on a live-fed account no posted row is, whatever its date.
+ *
+ * - Since start, outside the working balance, amount `−mismatch`: the register counts it
+ *   and the bank does not. Deleting it (a duplicate, a hold that dropped) closes the gap.
+ * - Before start, inside the working balance, amount `+mismatch`: it moves the balance but
+ *   is not a row since start — misdated, or imported after the opening was recorded.
  *
  * A row of `+mismatch` since start is the *other* copy of what is missing, not the cause,
  * so it is not a candidate.
@@ -23,10 +29,12 @@ export type CandidateReading =
 export function candidateReading(
   mismatchCents: number,
   startMonth: MonthKey,
-  row: { transactionDate: string; amountCents: number },
+  basis: HeadlineBasis,
+  row: { transactionDate: string; amountCents: number; pending: boolean },
 ): CandidateReading | null {
   if (mismatchCents === 0) return null;
   const sinceStart = row.transactionDate >= startMonth;
+  if (sinceStart === inWorkingBalance(basis, row)) return null;
   if (sinceStart && row.amountCents === -mismatchCents) return "extra-since-start";
   if (!sinceStart && row.amountCents === mismatchCents) return "dated-before-start";
   return null;
