@@ -52,6 +52,12 @@ export type FinanceBudgetMoneyCheckpoint = {
   accountPoolCents: number;
   /** Σ per-account drift + unmatched transfers (D3) — a warning, never part of RTA. */
   mismatchTotalCents: number;
+  /**
+   * Each seeded on-budget account's own drift, keyed by account id, so the write that moved
+   * one account's gap can be found without blaming another account's. Absent from
+   * checkpoints written before it was recorded.
+   */
+  mismatchByAccountCents?: Record<string, number>;
   uncategorizedCount: number;
   uncategorizedActivityCents: number;
   envelopes: FinanceEnvelopeMoneyCheckpoint[];

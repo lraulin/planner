@@ -33,6 +33,7 @@ export function MismatchExplainer({
   const registerSaysCents = mismatch.openingCents + mismatch.sinceStartCents;
   const candidates = clues.candidatesByAccount[mismatch.accountId] ?? [];
   const gap = formatUsd(Math.abs(mismatch.mismatchCents));
+  const lastChange = clues.lastChangeByAccount[mismatch.accountId];
 
   return (
     <section
@@ -84,18 +85,18 @@ export function MismatchExplainer({
         </p>
       )}
 
-      {clues.lastChange ? (
+      {lastChange ? (
         <p className="text-ink-muted">
-          The budget&rsquo;s mismatch total went from{" "}
-          <span className="tabular">{formatUsd(clues.lastChange.beforeCents)}</span> to{" "}
-          <span className="tabular">{formatUsd(clues.lastChange.afterCents)}</span> with{" "}
+          This account&rsquo;s gap went from{" "}
+          <span className="tabular">{formatUsd(lastChange.beforeCents)}</span> to{" "}
+          <span className="tabular">{formatUsd(lastChange.afterCents)}</span> with{" "}
           <NavLink
             className="underline"
-            href={`/finances/activity?event=${encodeURIComponent(clues.lastChange.eventId)}`}
+            href={`/finances/activity?event=${encodeURIComponent(lastChange.eventId)}`}
           >
-            {clues.lastChange.summary}
+            {lastChange.summary}
           </NavLink>{" "}
-          · {timeLabel(clues.lastChange.occurredAt)}
+          · {timeLabel(lastChange.occurredAt)}
         </p>
       ) : null}
 

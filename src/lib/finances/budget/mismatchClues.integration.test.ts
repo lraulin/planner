@@ -57,7 +57,10 @@ async function driftedUser() {
   return { userId, accountId, lateRowId };
 }
 
-function checkpointWithMismatch(cents: number): FinanceMoneyCheckpoint {
+/** A checkpoint recording each account's mismatch, and their sum as the total. */
+function checkpointWithMismatch(
+  byAccount: Record<string, number>,
+): FinanceMoneyCheckpoint {
   return {
     accounts: [],
     selectedPendingCents: 0,
@@ -67,7 +70,8 @@ function checkpointWithMismatch(cents: number): FinanceMoneyCheckpoint {
         month: MONTH,
         readyToAssignCents: 0,
         accountPoolCents: 0,
-        mismatchTotalCents: cents,
+        mismatchTotalCents: Object.values(byAccount).reduce((sum, c) => sum + c, 0),
+        mismatchByAccountCents: byAccount,
         uncategorizedCount: 0,
         uncategorizedActivityCents: 0,
         envelopes: [],
@@ -125,36 +129,47 @@ describeDb("loadMismatchClues", () => {
     expect(result.clues?.candidatesByAccount[accountId]).toEqual([]);
   });
 
-  it("reports the newest audited write that moved the mismatch total", async () => {
-    const { userId } = await driftedUser();
+  it("reports the newest audited write that moved this account's mismatch", async () => {
+    const { userId, accountId } = await driftedUser();
+    const other = crypto.randomUUID();
     await writeFinanceAuditEvent(db, userId, {
       kind: "finance_import",
       origin: "test",
       occurredAt: new Date("2026-08-20T12:00:00Z"),
       summary: "Older import",
-      beforeCheckpoint: checkpointWithMismatch(0),
-      afterCheckpoint: checkpointWithMismatch(500),
+      beforeCheckpoint: checkpointWithMismatch({ [accountId]: 0, [other]: 0 }),
+      afterCheckpoint: checkpointWithMismatch({ [accountId]: 500, [other]: 0 }),
     });
     const { eventId } = await writeFinanceAuditEvent(db, userId, {
       kind: "finance_import",
       origin: "test",
       occurredAt: new Date("2026-08-21T12:00:00Z"),
       summary: "Imported June",
-      beforeCheckpoint: checkpointWithMismatch(500),
-      afterCheckpoint: checkpointWithMismatch(1_234),
+      beforeCheckpoint: checkpointWithMismatch({ [accountId]: 500, [other]: 0 }),
+      afterCheckpoint: checkpointWithMismatch({ [accountId]: 1_234, [other]: 0 }),
     });
-    // Newer, but it left the total where it was.
+    // Newer, and it moved the total — but by settling another account's gap. Naming it
+    // here is what sent a card's gap to a different bank's sync.
+    await writeFinanceAuditEvent(db, userId, {
+      kind: "finance_import",
+      origin: "test",
+      occurredAt: new Date("2026-08-21T18:00:00Z"),
+      summary: "Synced the other account",
+      beforeCheckpoint: checkpointWithMismatch({ [accountId]: 1_234, [other]: 9_900 }),
+      afterCheckpoint: checkpointWithMismatch({ [accountId]: 1_234, [other]: 0 }),
+    });
+    // Newer, but it left every mismatch where it was.
     await writeFinanceAuditEvent(db, userId, {
       kind: "budget_assignment",
       origin: "test",
       occurredAt: new Date("2026-08-22T12:00:00Z"),
       summary: "Assigned",
-      beforeCheckpoint: checkpointWithMismatch(1_234),
-      afterCheckpoint: checkpointWithMismatch(1_234),
+      beforeCheckpoint: checkpointWithMismatch({ [accountId]: 1_234 }),
+      afterCheckpoint: checkpointWithMismatch({ [accountId]: 1_234 }),
     });
 
     const { clues: result } = await clues(userId);
-    expect(result?.lastChange).toMatchObject({
+    expect(result?.lastChangeByAccount[accountId]).toMatchObject({
       eventId,
       summary: "Imported June",
       beforeCents: 500,
@@ -178,8 +193,9 @@ describeDb("loadMismatchClues", () => {
       kind: "finance_import",
       origin: "test",
       summary: "Intruder's import",
-      beforeCheckpoint: checkpointWithMismatch(0),
-      afterCheckpoint: checkpointWithMismatch(1_234),
+      // Keyed by the owner's account, so only the user scope keeps it out.
+      beforeCheckpoint: checkpointWithMismatch({ [accountId]: 0 }),
+      afterCheckpoint: checkpointWithMismatch({ [accountId]: 1_234 }),
     });
 
     // The owner's mismatch, asked for under the intruder's id, finds nothing of the owner's.
@@ -193,7 +209,7 @@ describeDb("loadMismatchClues", () => {
     expect(asIntruder?.candidatesByAccount[accountId]).toEqual([]);
 
     const { clues: ownerClues } = await clues(ownerId);
-    expect(ownerClues?.lastChange).toBeNull();
+    expect(ownerClues?.lastChangeByAccount).toEqual({});
     expect(
       ownerClues?.candidatesByAccount[accountId]?.map((row) => row.transactionId),
     ).not.toContain(intruder.lateRowId);
