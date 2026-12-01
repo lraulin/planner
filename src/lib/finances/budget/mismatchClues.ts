@@ -23,9 +23,11 @@ import { candidateReading, type CandidateReading } from "./mismatchCandidate";
  *   `working − opening − rows since start`, so one row can explain it in two ways (see
  *   `candidateReading`). Most real mismatches are one row, so an exact-amount match is
  *   usually the answer; a near miss (a hold that posted with a tip) is not guessed at.
- * - **The last audited write that moved the mismatch total.** Every finance write records
- *   the total before and after (`captureFinanceMoneyCheckpoint`), so the write that made the
- *   gap appear — a sync, an import, a delete — is already on file.
+ * - **The last audited write that moved this account's mismatch.** Every finance write
+ *   records each account's mismatch before and after (`captureFinanceMoneyCheckpoint`), so
+ *   the write that made the gap appear — a sync, an import, a delete — is already on file.
+ *   Per account, not the budget's total: a sync that settles one account's gap moves the
+ *   total, and naming it under another account's gap sends the reader to the wrong bank.
  */
 
 export type MismatchCandidate = {
@@ -49,8 +51,11 @@ export type MismatchClues = {
   startMonth: MonthKey;
   /** Keyed by account id; only accounts whose mismatch is non-zero appear. */
   candidatesByAccount: Readonly<Record<string, readonly MismatchCandidate[]>>;
-  /** Whole-budget, like the checkpoint it reads: per-account mismatch is not recorded. */
-  lastChange: MismatchChange | null;
+  /**
+   * Keyed by account id, for the off accounts that have one. Absent where no recorded write
+   * moved that account's mismatch — including every gap older than the per-account record.
+   */
+  lastChangeByAccount: Readonly<Record<string, MismatchChange>>;
 };
 
 /** Enough to pick from without turning the drawer into a second Register. */
@@ -66,9 +71,14 @@ export async function loadMismatchClues(
   const off = mismatch.accounts.filter((account) => account.mismatchCents !== 0);
   if (!startMonth || off.length === 0) return null;
 
-  const [rows, lastChange] = await Promise.all([
+  const [rows, changes] = await Promise.all([
     sameSizeRows(userId, off, supersededTransactionIds, executor),
-    lastMismatchChange(userId, executor),
+    Promise.all(
+      off.map(async (account) => {
+        const change = await lastMismatchChange(userId, account.accountId, executor);
+        return change ? [[account.accountId, change] as const] : [];
+      }),
+    ),
   ]);
 
   const candidatesByAccount: Record<string, MismatchCandidate[]> = {};
@@ -86,7 +96,11 @@ export async function loadMismatchClues(
       })
       .slice(0, CANDIDATES_PER_ACCOUNT);
   }
-  return { startMonth, candidatesByAccount, lastChange };
+  return {
+    startMonth,
+    candidatesByAccount,
+    lastChangeByAccount: Object.fromEntries(changes.flat()),
+  };
 }
 
 /** Money rows on each off account whose size equals that account's gap, newest first. */
@@ -146,23 +160,19 @@ async function sameSizeRows(
   });
 }
 
-const MISMATCH_PATH = "{budgets,0,mismatchTotalCents}";
-
 /**
- * The newest audited write whose before and after checkpoints disagree on the mismatch
- * total. Both sides must carry the figure: events from before checkpoints recorded it have
- * none, and null → number is not a change anyone made.
+ * The newest audited write whose before and after checkpoints disagree on one account's
+ * mismatch. Both sides must carry the figure: events from before checkpoints recorded it
+ * have none, and null → number (the account joining the budget) is not a drift.
  */
 async function lastMismatchChange(
   userId: string,
+  accountId: string,
   executor: FinanceExecutor,
 ): Promise<MismatchChange | null> {
-  const before = sql<
-    string | null
-  >`${financeAuditEvents.beforeCheckpoint} #>> ${MISMATCH_PATH}`;
-  const after = sql<
-    string | null
-  >`${financeAuditEvents.afterCheckpoint} #>> ${MISMATCH_PATH}`;
+  const path = `{budgets,0,mismatchByAccountCents,${accountId}}`;
+  const before = sql<string | null>`${financeAuditEvents.beforeCheckpoint} #>> ${path}`;
+  const after = sql<string | null>`${financeAuditEvents.afterCheckpoint} #>> ${path}`;
   const [row] = await executor
     .select({
       eventId: financeAuditEvents.id,
