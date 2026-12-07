@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { expect, it } from "vitest";
 import { db } from "@/db";
-import { financeAccounts, financeTransactions } from "@/db/schema";
+import { financeAccounts, financeStatements, financeTransactions } from "@/db/schema";
 import { describeWithDatabase } from "@/lib/testing/database";
 import { testUsers } from "@/lib/testing/users";
 import type { FinanceMoneyCheckpoint } from "../audit/types";
@@ -103,6 +103,59 @@ describeDb("loadMismatchClues", () => {
       expect.objectContaining({
         transactionId: lateRowId,
         amountCents: 1_234,
+        reading: "dated-before-start",
+      }),
+    ]);
+  });
+
+  it("finds the explaining row behind more same-size rows than the window holds", async () => {
+    const { userId, accountId, lateRowId } = await driftedUser();
+    // Newer rows of the gap's size, all since start: on a ledger-summed account each is in
+    // both terms and cancels. Enough of them filled the old shared newest-first window and
+    // left the drawer saying no row matched.
+    for (let day = 1; day <= 25; day++) {
+      await addTx(
+        userId,
+        accountId,
+        `2026-08-${String(day).padStart(2, "0")}`,
+        "12.34",
+      );
+    }
+
+    const result = await clues(userId);
+    expect(result.mismatch.accounts[0]?.mismatchCents).toBe(1_234);
+    expect(result.clues?.candidatesByAccount[accountId]).toEqual([
+      expect.objectContaining({
+        transactionId: lateRowId,
+        reading: "dated-before-start",
+      }),
+    ]);
+  });
+
+  it("counts a statement account's rows only after the statement closed", async () => {
+    const userId = await makeUser();
+    const accountId = await addAccount(userId);
+    await addTx(userId, accountId, "2026-07-01", "50.00");
+    await db.insert(financeStatements).values({
+      userId,
+      accountId,
+      periodStart: "2026-07-01",
+      periodEnd: "2026-07-20",
+      openingBalance: "0.00",
+      closingBalance: "50.00",
+    });
+    await seedBudget(userId, { preset: "minimal", startMonth: MONTH, todayKey: TODAY });
+    // Inside the closed statement: not in the balance, so not a cause — and selecting it
+    // would trip candidateRows' check that the SQL and TypeScript rules agree.
+    await addTx(userId, accountId, "2026-07-10", "12.34");
+    // After the close, before start: in the balance, and the cause.
+    const lateRowId = await addTx(userId, accountId, "2026-07-25", "12.34");
+
+    const result = await clues(userId);
+    expect(result.mismatch.accounts[0]?.mismatchCents).toBe(1_234);
+    expect(result.clues?.candidatesByAccount[accountId]).toEqual([
+      expect.objectContaining({
+        transactionId: lateRowId,
         reading: "dated-before-start",
       }),
     ]);
