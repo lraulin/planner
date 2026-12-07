@@ -74,10 +74,10 @@ export function MismatchExplainer({
         </div>
       ) : (
         <p className="text-ink-muted">
-          No register row on this account is exactly {gap}. That usually means the bank
-          has {mismatch.mismatchCents < 0 ? "a charge" : "a credit"} since {startLabel}{" "}
-          the register is missing, or a charge posted for a different amount than its
-          hold. Compare the bank&rsquo;s recent activity with the{" "}
+          No single register row on this account explains the whole {gap}. That usually
+          means the bank has {mismatch.mismatchCents < 0 ? "a charge" : "a credit"}{" "}
+          since {startLabel} the register is missing, or a charge posted for a different
+          amount than its hold. Compare the bank&rsquo;s recent activity with the{" "}
           <NavLink className="underline" href="/finances/register">
             Register
           </NavLink>
