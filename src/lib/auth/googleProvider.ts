@@ -14,7 +14,7 @@ const GOOGLE_SCOPES = [
 export type GoogleSocialProviderConfig = {
   clientId: string;
   clientSecret: string;
-  scope: readonly string[];
+  scope: string[];
   accessType: "offline";
   prompt: "consent";
   disableSignUp: true;
@@ -34,7 +34,9 @@ export function googleSocialProviderConfig(
   return {
     clientId,
     clientSecret,
-    scope: GOOGLE_SCOPES,
+    // A fresh mutable copy: Better Auth types `scope` as `string[]`, which a readonly
+    // tuple does not satisfy.
+    scope: [...GOOGLE_SCOPES],
     /**
      * Both of these are load-bearing. Without `accessType: "offline"` Google returns
      * no refresh token at all, and sync dies silently about an hour after linking —
