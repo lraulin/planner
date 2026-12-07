@@ -42,9 +42,9 @@ export function GoogleCalendarPanel({
     setError(null);
     /**
      * `linkSocial`, not `signIn.social`. Signing in would authenticate you *as* the Google
-     * account and only attach to this one if the email happened to match — with
-     * `disableSignUp` on, a mismatch fails outright. Linking says what is actually meant:
-     * hang this calendar off the account already signed in.
+     * account (and, before provider `disableSignUp`, could mint a new user with no invite).
+     * Linking hangs this calendar off the account already signed in, including when the
+     * Google email differs (`allowDifferentEmails`).
      *
      * It needs a real session, so `AUTH_DEV_BYPASS` is not enough — sign in at /login
      * first. That is a better failure than silently linking the wrong account.
