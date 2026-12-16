@@ -750,6 +750,13 @@
       "when": 1793384973040,
       "tag": "0106_split_line_position",
       "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1797433124142,
+      "tag": "0107_regenerate_allows_patterns",
+      "breakpoints": true
     }
   ]
 }

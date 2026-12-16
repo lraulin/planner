@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   describeRule,
   nextOccurrence,
+  nextRegenerated,
   nthWeekdayOfMonth,
   type RecurrenceRule,
 } from "./pattern";
@@ -302,5 +303,57 @@ describe("describeRule", () => {
         "scheduled",
       ),
     ).toBe("Every year on August 1");
+  });
+});
+
+describe("nextRegenerated", () => {
+  const monToFri = [1, 2, 3, 4, 5];
+
+  it("brings a daily weekday task back on the next weekday after completion", () => {
+    const weekday = rule({ frequency: "daily", pattern: "weekday" });
+    // 2026-12-18 is a Friday.
+    expect(key(nextRegenerated(weekday, day("2026-12-18")))).toBe("2026-12-21");
+    expect(key(nextRegenerated(weekday, day("2026-12-16")))).toBe("2026-12-17");
+    // Completed on a Saturday: Monday.
+    expect(key(nextRegenerated(weekday, day("2026-12-19")))).toBe("2026-12-21");
+  });
+
+  it("brings a weekly by_weekday task back on the next ticked day after completion", () => {
+    const weekly = rule({
+      frequency: "weekly",
+      pattern: "by_weekday",
+      byWeekday: monToFri,
+    });
+    expect(key(nextRegenerated(weekly, day("2026-12-18")))).toBe("2026-12-21");
+    expect(key(nextRegenerated(weekly, day("2026-12-15")))).toBe("2026-12-16");
+  });
+
+  it("ignores the interval and the week grid of a regenerating by_weekday task", () => {
+    const fortnightly = rule({
+      frequency: "weekly",
+      interval: 2,
+      pattern: "by_weekday",
+      byWeekday: monToFri,
+    });
+    expect(key(nextRegenerated(fortnightly, day("2026-12-18")))).toBe("2026-12-21");
+  });
+
+  it("uses the completion's local day, whatever the time of day", () => {
+    const weekday = rule({ frequency: "daily", pattern: "weekday" });
+    expect(key(nextRegenerated(weekday, new Date("2026-12-18T23:30:00")))).toBe(
+      "2026-12-21",
+    );
+    expect(key(nextRegenerated(weekday, new Date("2026-12-18T00:05:00")))).toBe(
+      "2026-12-21",
+    );
+  });
+
+  it("returns null for a by_weekday task with no days ticked", () => {
+    expect(
+      nextRegenerated(
+        rule({ frequency: "weekly", pattern: "by_weekday", byWeekday: [] }),
+        day("2026-12-18"),
+      ),
+    ).toBeNull();
   });
 });
