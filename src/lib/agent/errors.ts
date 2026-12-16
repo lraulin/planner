@@ -105,6 +105,44 @@ function fromGoogleError(err: Error): AgentError | null {
 }
 
 /**
+ * Postgres check constraints a caller's input can trip, with what to tell them.
+ *
+ * The database refuses these rows, and rightly, but its own message ("new row for relation
+ * \"task_details\" violates check constraint ...") names a constraint, not the fix. Left
+ * unmapped, the refusal reached the caller as a bare "Internal error".
+ */
+const CHECK_CONSTRAINT_MESSAGES: Record<string, string> = {
+  task_details_weekday_interval_one:
+    'The "weekday" and "weekend" recurrence patterns repeat every day, so task.recurrenceInterval must be 1.',
+  task_details_ordinal_range:
+    "task.recurrenceOrdinal must be 1, 2, 3 or 4 (first to fourth) or -1 (last).",
+};
+
+/**
+ * A check-constraint violation caused by the input, as a validation error, or null.
+ *
+ * Drizzle wraps the driver error, so the Postgres error is on `cause` (or further down).
+ */
+function fromCheckViolation(err: unknown): AgentError | null {
+  for (
+    let e: unknown = err, depth = 0;
+    e instanceof Error && depth < 5;
+    e = e.cause, depth++
+  ) {
+    if (!("code" in e) || e.code !== "23514") continue;
+    if (!("constraint" in e) || typeof e.constraint !== "string") continue;
+    const known = CHECK_CONSTRAINT_MESSAGES[e.constraint];
+    const constraint = e.constraint;
+    return new AgentError(
+      "validation",
+      known ??
+        `The change was refused because it breaks a database rule (${constraint}); nothing was changed.`,
+    );
+  }
+  return null;
+}
+
+/**
  * Turn unknown throws into AgentError without leaking internals for unexpected ones.
  *
  * Anything unrecognised becomes `internal` with a logged error id, so "Internal error" is
@@ -117,6 +155,9 @@ export function toAgentError(err: unknown): AgentError {
     const google = fromGoogleError(err);
     if (google) return google;
   }
+
+  const check = fromCheckViolation(err);
+  if (check) return check;
 
   const message = err instanceof Error ? err.message : "Unexpected error";
   const lower = message.toLowerCase();

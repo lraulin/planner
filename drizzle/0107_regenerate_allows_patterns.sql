@@ -1,0 +1,1 @@
+ALTER TABLE "task_details" DROP CONSTRAINT "task_details_regenerate_is_interval";
