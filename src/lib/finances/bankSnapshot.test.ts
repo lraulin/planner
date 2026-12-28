@@ -285,9 +285,7 @@ describe("closed-statement evidence (recentPosted)", () => {
 
   it("refuses closed-statement rows without a readable close date", () => {
     const { recentStatementClosedOn: _dropped, ...rest } = withRecent;
-    expect(parseBankBrowserSnapshot(text(rest as BankBrowserSnapshotV1)).ok).toBe(
-      false,
-    );
+    expect(parseBankBrowserSnapshot(text(rest)).ok).toBe(false);
     expect(
       parseBankBrowserSnapshot(
         text({ ...withRecent, recentStatementClosedOn: "last Tuesday" }),
