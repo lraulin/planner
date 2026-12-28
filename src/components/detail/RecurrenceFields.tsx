@@ -8,7 +8,11 @@ import type {
   TaskDetails,
 } from "@/db/schema";
 import { recurrenceAnchor } from "@/lib/recurrence/anchor";
-import { describeRule, nextOccurrence } from "@/lib/recurrence/pattern";
+import {
+  describeRule,
+  nextOccurrence,
+  nextRegenerated,
+} from "@/lib/recurrence/pattern";
 import { nextDue } from "@/lib/recurrence/nextDue";
 import { fromDateKey, localDateKey, toDateKey } from "@/lib/schedule/geometry";
 import { DateField, FieldGrid, NumberField, Section, SelectField } from "./fields";
@@ -20,8 +24,10 @@ import { DateField, FieldGrid, NumberField, Section, SelectField } from "./field
  * that follows a fixed calendar ("every two weeks on a Friday" lands on the Friday no
  * matter when you finished the last one) and a **regeneration** pattern measured from the
  * completion ("five days after completion"). Achieve makes Regenerate a radio alongside
- * the pattern radios, so choosing it excludes them — modelled here as a Mode select that
- * hides the pattern controls, and enforced by a check constraint on `task_details`.
+ * the pattern radios, so choosing it excludes them. Here the two combine instead: the Mode
+ * select says what the next date is measured from, and the pattern controls stay available
+ * in either mode. A regenerating weekday pattern comes back on the first matching day after
+ * the completion — a Mon–Fri checklist finished on Friday returns Monday.
  *
  * A dialog would be closer to Achieve visually, but `components/ux-principles` allows
  * modals only for destructive confirmations, blocking decisions and fast capture. This is
@@ -189,7 +195,9 @@ export function RecurrenceFields({
     frequency === "none"
       ? null
       : mode === "regenerate"
-        ? nextDue(now, frequency, rule.interval)
+        ? pattern === "interval"
+          ? nextDue(now, frequency, rule.interval)
+          : nextRegenerated(rule, now)
         : nextOccurrence(rule, anchor);
 
   function setFrequency(value: RecurrenceFrequency) {
@@ -198,8 +206,7 @@ export function RecurrenceFields({
       return;
     }
     // Land on the frequency's own first pattern, with its fields filled in.
-    const first = PATTERN_OPTIONS[value][0].value;
-    const nextPattern = mode === "regenerate" ? "interval" : first;
+    const nextPattern = PATTERN_OPTIONS[value][0].value;
     patchTask({
       recurrenceFrequency: value,
       recurrencePattern: nextPattern,
@@ -208,11 +215,8 @@ export function RecurrenceFields({
   }
 
   function setMode(value: RecurrenceMode) {
-    // Regenerating excludes the calendar patterns — the check constraint says so too.
-    if (value === "regenerate") {
-      patchTask({ recurrenceMode: value, recurrencePattern: "interval" });
-      return;
-    }
+    // The pattern stays: a weekday pattern regenerates from the completion just as an
+    // interval does, so switching modes never silently changes which days it lands on.
     patchTask({ recurrenceMode: value });
   }
 
@@ -255,8 +259,13 @@ export function RecurrenceFields({
     patchTask({ recurrenceByWeekday: nextDays });
   }
 
+  // A regenerating weekday pattern steps to the next matching day whatever the interval.
+  const regeneratesByWeekday =
+    mode === "regenerate" &&
+    (pattern === "weekday" || pattern === "weekend" || pattern === "by_weekday");
   const showInterval =
     frequency !== "none" &&
+    !regeneratesByWeekday &&
     (mode === "regenerate" ||
       pattern === "interval" ||
       pattern === "by_weekday" ||
@@ -306,7 +315,7 @@ export function RecurrenceFields({
         )}
       </FieldGrid>
 
-      {frequency !== "none" && mode === "scheduled" && (
+      {frequency !== "none" && (
         <FieldGrid columns={3}>
           <SelectField
             label="Pattern"
@@ -358,7 +367,7 @@ export function RecurrenceFields({
         </FieldGrid>
       )}
 
-      {frequency !== "none" && mode === "scheduled" && pattern === "by_weekday" && (
+      {frequency !== "none" && pattern === "by_weekday" && (
         <WeekdayPicker
           selected={task.recurrenceByWeekday ?? []}
           onToggle={toggleWeekday}

@@ -8,9 +8,10 @@
  *   occurrence's own dates*. Finish next Friday's report on Wednesday and you are free
  *   until the Friday after; miss one and you still owe it, because completing it late only
  *   steps you on by one period.
- * - **regenerate** — measured from *the completion*. Handled by `nextDue` in `./nextDue`,
- *   not here: Achieve's Regenerate radio excludes the pattern radios, so a regenerating
- *   task is always a plain interval step and has no weekday or day-of-month to honour.
+ * - **regenerate** — measured from *the completion*. A plain interval step is handled by
+ *   `nextDue` in `./nextDue`; a regenerating task with a calendar pattern steps with
+ *   `nextOccurrence` below, from the completion day — see `nextAnchor` in
+ *   `src/lib/tree/recurrenceCycle.ts`.
  *
  * Pure — no I/O and no `new Date()`. Everything works in **local calendar days at
  * midnight**, matching `DateField`, which writes local midnight and is the only way these
@@ -25,6 +26,7 @@ import type {
   RecurrencePattern,
 } from "@/db/schema";
 import { addDays, addMonths, addYears, daysInMonth, startOfDay } from "@/lib/dateMath";
+import { localDateKey } from "@/lib/schedule/geometry";
 
 export type RecurrenceRule = {
   frequency: RecurrenceFrequency;
@@ -265,25 +267,31 @@ export function describeRule(rule: RecurrenceRule, mode: RecurrenceMode): string
   ];
   const every = n === 1 ? `Every ${unit}` : `Every ${n} ${unit}s`;
 
-  if (mode === "regenerate") {
+  if (mode === "regenerate" && rule.pattern === "interval") {
     return `${n} ${n === 1 ? unit : `${unit}s`} after each completion`;
   }
+  // A regenerating calendar pattern ignores its interval and the week grid: it comes back
+  // on the first matching day after the completion, so it is named by its days alone.
+  const after = mode === "regenerate" ? " after each completion" : "";
 
-  if (rule.pattern === "weekday") return "Every weekday";
-  if (rule.pattern === "weekend") return "Every weekend day";
+  if (rule.pattern === "weekday") return `Every weekday${after}`;
+  if (rule.pattern === "weekend") return `Every weekend day${after}`;
 
   if (rule.pattern === "by_weekday") {
     const days = [...new Set(rule.byWeekday ?? [])]
       .sort((a, b) => a - b)
       .map((d) => WEEKDAY_NAMES[d]);
-    return days.length > 0 ? `${every} on ${days.join(", ")}` : every;
+    if (days.length === 0) return `${every}${after}`;
+    return mode === "regenerate"
+      ? `Next ${days.join(", ")} after each completion`
+      : `${every} on ${days.join(", ")}`;
   }
 
   if (rule.pattern === "by_month_day" && rule.monthDay != null) {
     if (rule.frequency === "yearly" && rule.month != null) {
-      return `${every} on ${MONTH_NAMES[rule.month - 1]} ${rule.monthDay}`;
+      return `${every} on ${MONTH_NAMES[rule.month - 1]} ${rule.monthDay}${after}`;
     }
-    return `${every} on day ${rule.monthDay}`;
+    return `${every} on day ${rule.monthDay}${after}`;
   }
 
   if (rule.pattern === "by_ordinal" && rule.ordinal != null && rule.weekday != null) {
@@ -291,10 +299,45 @@ export function describeRule(rule: RecurrenceRule, mode: RecurrenceMode): string
       WEEKDAY_NAMES[rule.weekday]
     }`;
     if (rule.frequency === "yearly" && rule.month != null) {
-      return `${every} on ${which} of ${MONTH_NAMES[rule.month - 1]}`;
+      return `${every} on ${which} of ${MONTH_NAMES[rule.month - 1]}${after}`;
     }
-    return `${every} on ${which}`;
+    return `${every} on ${which}${after}`;
   }
 
-  return every;
+  return `${every}${after}`;
+}
+
+/**
+ * Where a **regenerating** task with a calendar pattern comes back after being completed at
+ * `completedAt`, or null when the pattern cannot be satisfied.
+ *
+ * Measured from the completion's own local day, never from the task's dates, so a backlog
+ * never carries over. A weekday pattern (`weekday`, `weekend`, `by_weekday`) lands on the
+ * first matching day strictly after that day, whatever the interval or the week grid: a
+ * Mon–Fri checklist finished on Friday comes back Monday, and one completion clears any
+ * backlog however far behind it was. `by_weekday` therefore steps as "every week". The
+ * monthly and yearly patterns keep their interval, counted from the completion's month or
+ * year.
+ *
+ * A plain interval regeneration is `nextDue` in `./nextDue`, which this does not replace.
+ */
+export function nextRegenerated(rule: RecurrenceRule, completedAt: Date): Date | null {
+  // The completion is an instant. Rebuilding its local day as a local midnight keeps the
+  // weekday right in every zone; the stored UTC-noon encoding would read as the next day
+  // east of UTC+12.
+  const [y, m, d] = localDateKey(completedAt).split("-").map(Number);
+  return nextOccurrence(regeneratedRule(rule), new Date(y, m - 1, d));
+}
+
+function regeneratedRule(rule: RecurrenceRule): RecurrenceRule {
+  switch (rule.pattern) {
+    case "weekday":
+    case "weekend":
+    case "by_weekday":
+      return { ...rule, interval: 1 };
+    case "interval":
+    case "by_month_day":
+    case "by_ordinal":
+      return rule;
+  }
 }

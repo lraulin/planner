@@ -1639,17 +1639,21 @@ describeDb("tree mutations", () => {
         await expect(skipRecurrence(userId, task)).rejects.toThrow("does not repeat");
       });
 
-      it("refuses a regenerating task with a calendar pattern", async () => {
-        // Enforced by the database, not only by the form: a regenerating task has no
-        // stable series start for a weekday pattern to hang off.
+      it("stores a regenerating task with a calendar pattern", async () => {
+        // Once refused by a check constraint: a regenerating task may now carry a weekday
+        // pattern, and comes back on the first matching day after the completion.
         const task = await ruleTask({ recurrenceFrequency: "weekly" });
 
-        await expect(
-          db
-            .update(taskDetails)
-            .set({ recurrenceMode: "regenerate", recurrencePattern: "by_weekday" })
-            .where(eq(taskDetails.nodeId, task)),
-        ).rejects.toThrow();
+        await db
+          .update(taskDetails)
+          .set({
+            recurrenceMode: "regenerate",
+            recurrencePattern: "by_weekday",
+            recurrenceByWeekday: [1, 2, 3, 4, 5],
+          })
+          .where(eq(taskDetails.nodeId, task));
+
+        expect((await taskRow(task)).recurrenceMode).toBe("regenerate");
       });
     });
 

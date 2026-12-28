@@ -5,7 +5,7 @@ import { and, eq, ne } from "drizzle-orm";
 import { addDays, daysBetween } from "@/lib/dateMath";
 import { nextDue } from "@/lib/recurrence/nextDue";
 import { recurrenceAnchor } from "@/lib/recurrence/anchor";
-import { nextOccurrence } from "@/lib/recurrence/pattern";
+import { nextOccurrence, nextRegenerated } from "@/lib/recurrence/pattern";
 import { asCalendarDay, localDateKey, toDateKey } from "@/lib/schedule/geometry";
 import {
   clearConflictingDescendantPlans,
@@ -73,26 +73,33 @@ type Recurrence = NonNullable<Awaited<ReturnType<typeof recurrenceOf>>>;
  * The two modes differ only in what they measure from, and that difference is the feature:
  * `scheduled` steps on from this occurrence's own anchor, so completing early buys time and
  * completing late still leaves you owing the one you missed; `regenerate` steps on from the
- * completion, so no amount of brushing your teeth today changes tomorrow.
+ * completion, so no amount of brushing your teeth today changes tomorrow. A regenerating
+ * task may also carry a calendar pattern, which is then applied from the completion day.
  */
 export function nextAnchor(
   r: Recurrence,
   anchor: Date | null,
   completedAt: Date,
 ): Date | null {
-  if (r.mode === "regenerate") return nextDue(completedAt, r.frequency, r.interval);
+  const rule = {
+    frequency: r.frequency,
+    interval: r.interval,
+    pattern: r.pattern,
+    byWeekday: r.byWeekday,
+    monthDay: r.monthDay,
+    ordinal: r.ordinal,
+    weekday: r.weekday,
+    month: r.month,
+  };
+
+  if (r.mode === "regenerate") {
+    if (r.pattern === "interval") return nextDue(completedAt, r.frequency, r.interval);
+    // Measured from the completion's own local day — see `nextRegenerated`.
+    return nextRegenerated(rule, completedAt);
+  }
 
   return nextOccurrence(
-    {
-      frequency: r.frequency,
-      interval: r.interval,
-      pattern: r.pattern,
-      byWeekday: r.byWeekday,
-      monthDay: r.monthDay,
-      ordinal: r.ordinal,
-      weekday: r.weekday,
-      month: r.month,
-    },
+    rule,
     // With no dates at all there is nothing to step on from, so the completion stands in.
     // That is the "brush teeth" case: it acquires a defer date and nothing else.
     anchor ?? completedAt,

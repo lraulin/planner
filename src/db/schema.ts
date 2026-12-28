@@ -114,8 +114,11 @@ export const recurrenceEndEnum = pgEnum("recurrence_end", ["never", "count", "un
  *   leaves you brushing them tomorrow; mow the lawn on day 1 and the next one is day 8.
  *
  * In Achieve's dialog the Regenerate radio sits alongside the pattern radios and excludes
- * them, which is why `regenerate` always implies `recurrencePattern = "interval"` — a
- * regenerating task has no stable series start for a weekday pattern to hang off.
+ * them, so regeneration there is always a plain "N days/weeks after completion". Here a
+ * regenerating task may also carry a weekday pattern (`weekday`, `weekend`, `by_weekday`):
+ * it then comes back on the first matching day strictly after the completion, which is what
+ * a checklist-style "every weekday" work task wants — finishing it on Friday brings it back
+ * on Monday, and one completion clears any backlog however far behind it was.
  */
 export const recurrenceModeEnum = pgEnum("recurrence_mode", [
   "scheduled",
@@ -698,13 +701,6 @@ export const taskDetails = pgTable(
   // from these columns, so an impossible row is a silent wrong answer — and rows arrive
   // from the agent API and from hand-run SQL, not only from the drawer.
   () => [
-    // A regenerating task is measured from its completion, so it has no stable series start
-    // for a weekday or day-of-month pattern to hang off. Achieve says the same thing by
-    // making Regenerate a radio *alongside* the patterns rather than a checkbox beside them.
-    check(
-      "task_details_regenerate_is_interval",
-      sql`recurrence_mode <> 'regenerate' OR recurrence_pattern = 'interval'`,
-    ),
     // First…fourth, or last. Achieve's own dialog offers a "fifth" most months do not have.
     check(
       "task_details_ordinal_range",
