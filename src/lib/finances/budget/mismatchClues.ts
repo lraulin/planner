@@ -1,8 +1,9 @@
-import { and, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, lt, not, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { financeAccounts, financeAuditEvents, financeTransactions } from "@/db/schema";
 import type { FinanceExecutor } from "../dbExecutor";
 import { centsToNumericString, numericStringToCents } from "../money";
+import type { HeadlineBasis } from "../headlineBasis";
 import { moneyRows } from "../splitRows";
 import {
   notSupersededPending,
@@ -23,9 +24,11 @@ import { candidateReading, type CandidateReading } from "./mismatchCandidate";
  *   `working − opening − rows since start`, so one row can explain it in two ways (see
  *   `candidateReading`). Most real mismatches are one row, so an exact-amount match is
  *   usually the answer; a near miss (a hold that posted with a tip) is not guessed at.
- * - **The last audited write that moved the mismatch total.** Every finance write records
- *   the total before and after (`captureFinanceMoneyCheckpoint`), so the write that made the
- *   gap appear — a sync, an import, a delete — is already on file.
+ * - **The last audited write that moved this account's mismatch.** Every finance write
+ *   records each account's mismatch before and after (`captureFinanceMoneyCheckpoint`), so
+ *   the write that made the gap appear — a sync, an import, a delete — is already on file.
+ *   Per account, not the budget's total: a sync that settles one account's gap moves the
+ *   total, and naming it under another account's gap sends the reader to the wrong bank.
  */
 
 export type MismatchCandidate = {
@@ -49,8 +52,11 @@ export type MismatchClues = {
   startMonth: MonthKey;
   /** Keyed by account id; only accounts whose mismatch is non-zero appear. */
   candidatesByAccount: Readonly<Record<string, readonly MismatchCandidate[]>>;
-  /** Whole-budget, like the checkpoint it reads: per-account mismatch is not recorded. */
-  lastChange: MismatchChange | null;
+  /**
+   * Keyed by account id, for the off accounts that have one. Absent where no recorded write
+   * moved that account's mismatch — including every gap older than the per-account record.
+   */
+  lastChangeByAccount: Readonly<Record<string, MismatchChange>>;
 };
 
 /** Enough to pick from without turning the drawer into a second Register. */
@@ -66,35 +72,67 @@ export async function loadMismatchClues(
   const off = mismatch.accounts.filter((account) => account.mismatchCents !== 0);
   if (!startMonth || off.length === 0) return null;
 
-  const [rows, lastChange] = await Promise.all([
-    sameSizeRows(userId, off, supersededTransactionIds, executor),
-    lastMismatchChange(userId, executor),
-  ]);
+  const perAccount = await Promise.all(
+    off.map(async (account) => {
+      const [candidates, change] = await Promise.all([
+        candidateRows(userId, startMonth, account, supersededTransactionIds, executor),
+        lastMismatchChange(userId, account.accountId, executor),
+      ]);
+      return { accountId: account.accountId, candidates, change };
+    }),
+  );
 
-  const candidatesByAccount: Record<string, MismatchCandidate[]> = {};
-  for (const account of off) {
-    candidatesByAccount[account.accountId] = rows
-      .filter((row) => row.accountId === account.accountId)
-      .flatMap((row): MismatchCandidate[] => {
-        const reading = candidateReading(account.mismatchCents, startMonth, row);
-        return reading ? [{ ...row, reading }] : [];
-      })
-      .slice(0, CANDIDATES_PER_ACCOUNT);
-  }
-  return { startMonth, candidatesByAccount, lastChange };
+  return {
+    startMonth,
+    candidatesByAccount: Object.fromEntries(
+      perAccount.map((entry) => [entry.accountId, entry.candidates]),
+    ),
+    lastChangeByAccount: Object.fromEntries(
+      perAccount.flatMap((entry) =>
+        entry.change ? [[entry.accountId, entry.change] as const] : [],
+      ),
+    ),
+  };
 }
 
-/** Money rows on each off account whose size equals that account's gap, newest first. */
-async function sameSizeRows(
+/**
+ * The SQL twin of `inWorkingBalance`: whether a row of this account is inside its working
+ * balance. Kept beside the one query that needs it; `candidateRows` checks every row it
+ * selects against the TypeScript rule, so the two cannot drift apart unnoticed.
+ */
+function inWorkingBalanceSql(basis: HeadlineBasis): SQL {
+  switch (basis.kind) {
+    case "live":
+      return sql`${financeTransactions.pending}`;
+    case "statement":
+      return sql`${financeTransactions.transactionDate} > ${basis.periodEnd}`;
+    case "ledger":
+      return sql`true`;
+  }
+}
+
+/**
+ * One off account's rows that alone would close its gap, newest first, at most
+ * {@link CANDIDATES_PER_ACCOUNT}.
+ *
+ * The query selects exactly what `candidateReading` accepts — a row since start outside
+ * the working balance at `−mismatch`, or a row before start inside it at `+mismatch` —
+ * rather than every row of the gap's size. Filtering afterwards let rows that cancel out
+ * (every since-start row of a ledger account is in both terms) fill the window and push
+ * out the older row that was the answer. Per account, so one account's rows cannot crowd
+ * out another's either.
+ */
+async function candidateRows(
   userId: string,
-  accounts: readonly AccountMismatch[],
+  startMonth: MonthKey,
+  account: AccountMismatch,
   supersededTransactionIds: readonly string[],
   executor: FinanceExecutor,
-) {
+): Promise<MismatchCandidate[]> {
+  const inWorking = inWorkingBalanceSql(account.basis);
   const rows = await executor
     .select({
       transactionId: financeTransactions.id,
-      accountId: financeTransactions.accountId,
       transactionDate: financeTransactions.transactionDate,
       description: financeTransactions.description,
       bankDisplayName: financeTransactions.bankDisplayName,
@@ -107,57 +145,68 @@ async function sameSizeRows(
       and(
         eq(financeTransactions.userId, userId),
         eq(financeAccounts.userId, userId),
+        eq(financeTransactions.accountId, account.accountId),
         moneyRows,
         notSupersededPending(supersededTransactionIds),
         or(
-          ...accounts.map((account) =>
-            and(
-              eq(financeTransactions.accountId, account.accountId),
-              inArray(financeTransactions.amount, [
-                centsToNumericString(account.mismatchCents),
-                centsToNumericString(-account.mismatchCents),
-              ]),
+          and(
+            gte(financeTransactions.transactionDate, startMonth),
+            not(inWorking),
+            eq(
+              financeTransactions.amount,
+              centsToNumericString(-account.mismatchCents),
             ),
+          ),
+          and(
+            lt(financeTransactions.transactionDate, startMonth),
+            inWorking,
+            eq(financeTransactions.amount, centsToNumericString(account.mismatchCents)),
           ),
         ),
       ),
     )
-    .orderBy(desc(financeTransactions.transactionDate))
-    .limit(CANDIDATES_PER_ACCOUNT * 4 * accounts.length);
+    .orderBy(desc(financeTransactions.transactionDate), desc(financeTransactions.id))
+    .limit(CANDIDATES_PER_ACCOUNT);
 
-  return rows.map((row) => {
+  return rows.map((row): MismatchCandidate => {
     const amountCents = numericStringToCents(row.amount);
     if (amountCents === null) {
       throw new Error(`Transaction ${row.transactionId} has a non-numeric amount`);
     }
+    const reading = candidateReading(account.mismatchCents, startMonth, account.basis, {
+      transactionDate: row.transactionDate,
+      amountCents,
+      pending: row.pending,
+    });
+    if (!reading) {
+      throw new Error(
+        `Transaction ${row.transactionId} was selected as a mismatch candidate that candidateReading rejects: inWorkingBalanceSql has drifted from inWorkingBalance`,
+      );
+    }
     return {
       transactionId: row.transactionId,
-      accountId: row.accountId,
       transactionDate: row.transactionDate,
       description: row.bankDisplayName ?? row.description,
       amountCents,
       pending: row.pending,
+      reading,
     };
   });
 }
 
-const MISMATCH_PATH = "{budgets,0,mismatchTotalCents}";
-
 /**
- * The newest audited write whose before and after checkpoints disagree on the mismatch
- * total. Both sides must carry the figure: events from before checkpoints recorded it have
- * none, and null → number is not a change anyone made.
+ * The newest audited write whose before and after checkpoints disagree on one account's
+ * mismatch. Both sides must carry the figure: events from before checkpoints recorded it
+ * have none, and null → number (the account joining the budget) is not a drift.
  */
 async function lastMismatchChange(
   userId: string,
+  accountId: string,
   executor: FinanceExecutor,
 ): Promise<MismatchChange | null> {
-  const before = sql<
-    string | null
-  >`${financeAuditEvents.beforeCheckpoint} #>> ${MISMATCH_PATH}`;
-  const after = sql<
-    string | null
-  >`${financeAuditEvents.afterCheckpoint} #>> ${MISMATCH_PATH}`;
+  const path = `{budgets,0,mismatchByAccountCents,${accountId}}`;
+  const before = sql<string | null>`${financeAuditEvents.beforeCheckpoint} #>> ${path}`;
+  const after = sql<string | null>`${financeAuditEvents.afterCheckpoint} #>> ${path}`;
   const [row] = await executor
     .select({
       eventId: financeAuditEvents.id,

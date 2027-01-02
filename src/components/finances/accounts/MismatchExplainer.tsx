@@ -33,6 +33,7 @@ export function MismatchExplainer({
   const registerSaysCents = mismatch.openingCents + mismatch.sinceStartCents;
   const candidates = clues.candidatesByAccount[mismatch.accountId] ?? [];
   const gap = formatUsd(Math.abs(mismatch.mismatchCents));
+  const lastChange = clues.lastChangeByAccount[mismatch.accountId];
 
   return (
     <section
@@ -73,10 +74,10 @@ export function MismatchExplainer({
         </div>
       ) : (
         <p className="text-ink-muted">
-          No register row on this account is exactly {gap}. That usually means the bank
-          has {mismatch.mismatchCents < 0 ? "a charge" : "a credit"} since {startLabel}{" "}
-          the register is missing, or a charge posted for a different amount than its
-          hold. Compare the bank&rsquo;s recent activity with the{" "}
+          No single register row on this account explains the whole {gap}. That usually
+          means the bank has {mismatch.mismatchCents < 0 ? "a charge" : "a credit"}{" "}
+          since {startLabel} the register is missing, or a charge posted for a different
+          amount than its hold. Compare the bank&rsquo;s recent activity with the{" "}
           <NavLink className="underline" href="/finances/register">
             Register
           </NavLink>
@@ -84,18 +85,18 @@ export function MismatchExplainer({
         </p>
       )}
 
-      {clues.lastChange ? (
+      {lastChange ? (
         <p className="text-ink-muted">
-          The budget&rsquo;s mismatch total went from{" "}
-          <span className="tabular">{formatUsd(clues.lastChange.beforeCents)}</span> to{" "}
-          <span className="tabular">{formatUsd(clues.lastChange.afterCents)}</span> with{" "}
+          This account&rsquo;s gap went from{" "}
+          <span className="tabular">{formatUsd(lastChange.beforeCents)}</span> to{" "}
+          <span className="tabular">{formatUsd(lastChange.afterCents)}</span> with{" "}
           <NavLink
             className="underline"
-            href={`/finances/activity?event=${encodeURIComponent(clues.lastChange.eventId)}`}
+            href={`/finances/activity?event=${encodeURIComponent(lastChange.eventId)}`}
           >
-            {clues.lastChange.summary}
+            {lastChange.summary}
           </NavLink>{" "}
-          · {timeLabel(clues.lastChange.occurredAt)}
+          · {timeLabel(lastChange.occurredAt)}
         </p>
       ) : null}
 

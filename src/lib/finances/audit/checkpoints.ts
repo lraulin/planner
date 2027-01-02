@@ -73,6 +73,12 @@ export async function captureFinanceMoneyCheckpoint(
                 (sum, account) => sum + account.mismatchCents,
                 0,
               ) + budget.mismatch.unmatchedTransferCents,
+            mismatchByAccountCents: Object.fromEntries(
+              budget.mismatch.accounts.map((account) => [
+                account.accountId,
+                account.mismatchCents,
+              ]),
+            ),
             uncategorizedCount: budget.uncategorizedCount,
             uncategorizedActivityCents: month.uncategorizedActivityCents,
             envelopes: budget.categories
